@@ -480,16 +480,14 @@ class PositionalEmbedding(nn.Module):
     pe[:, 1::2] = torch.cos(position * div_term)
 
     pe = pe.unsqueeze(0)
-    self.pe = pe
-    # self.register_buffer('pe', pe)  #(1, max_len, D)
+    self.register_buffer('pe', pe, persistent=False)  #(1, max_len, D)
 
 
   def forward(self, x, resize_embed=False):
     '''
     @x: (B,N,D)
     '''
-    self.pe = self.pe.to(x.device).to(x.dtype)
-    pe = self.pe
+    pe = self.pe.to(x.dtype)
     if pe.shape[1]<x.shape[1]:
       if resize_embed:
         pe = F.interpolate(pe.permute(0,2,1), size=x.shape[1], mode='linear', align_corners=False).permute(0,2,1)
