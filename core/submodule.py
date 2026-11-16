@@ -381,46 +381,29 @@ class Conv2x_IN(nn.Module):
         return x
 
 
-def groupwise_correlation(fea1, fea2, num_groups):
-    B, C, H, W = fea1.shape
-    assert C % num_groups == 0, f"C:{C}, num_groups:{num_groups}"
-    channels_per_group = C // num_groups
-    fea1 = fea1.reshape(B, num_groups, channels_per_group, H, W)
-    fea2 = fea2.reshape(B, num_groups, channels_per_group, H, W)
-    with torch.cuda.amp.autocast(enabled=False):
-      cost = (F.normalize(fea1.float(), dim=2) * F.normalize(fea2.float(), dim=2)).sum(dim=2)  #!NOTE Divide first for numerical stability
-    assert cost.shape == (B, num_groups, H, W)
-    return cost
-
 def build_gwc_volume(refimg_fea, targetimg_fea, maxdisp, num_groups, stride=1):
     """
     @refimg_fea: left image feature
     @targetimg_fea: right image feature
     """
     B, C, H, W = refimg_fea.shape
-    volume = refimg_fea.new_zeros([B, num_groups, maxdisp, H, W])
-    for i in range(maxdisp):
-        if i > 0:
-            volume[:, :, i, :, i:] = groupwise_correlation(refimg_fea[:, :, :, i:], targetimg_fea[:, :, :, :-i], num_groups)
-        else:
-            volume[:, :, i, :, :] = groupwise_correlation(refimg_fea, targetimg_fea, num_groups)
-    volume = volume.contiguous()
-    return volume
+    assert C % num_groups == 0, f"C:{C}, num_groups:{num_groups}"
+    with torch.cuda.amp.autocast(enabled=False):
+      #!NOTE Divide first for numerical stability, and before the padding, because TensorRT 11.4 and 11.5 compute wrong volumes the other way around
+      ref = F.normalize(refimg_fea.float().reshape(B, num_groups, C//num_groups, H, W), dim=2)
+      target = F.normalize(targetimg_fea.float().reshape(B, num_groups, C//num_groups, H, W), dim=2)
+      # With zeros on the left, no slice is empty when maxdisp > W. Torch-TensorRT and ONNX Runtime fail on empty slices.
+      target = F.pad(target, (maxdisp, 0))
+      volume = [(ref * target[..., maxdisp-i:maxdisp-i+W]).sum(dim=2) for i in range(maxdisp)]
+    return torch.stack(volume, dim=2).to(refimg_fea.dtype)
 
 
 
 def build_concat_volume(refimg_fea, targetimg_fea, maxdisp):
     B, C, H, W = refimg_fea.shape
-    volume = refimg_fea.new_zeros([B, 2 * C, maxdisp, H, W])
-    for i in range(maxdisp):
-        if i > 0:
-            volume[:, :C, i, :, :] = refimg_fea[:, :, :, :]
-            volume[:, C:, i, :, i:] = targetimg_fea[:, :, :, :-i]
-        else:
-            volume[:, :C, i, :, :] = refimg_fea
-            volume[:, C:, i, :, :] = targetimg_fea
-    volume = volume.contiguous()
-    return volume
+    targetimg_fea = F.pad(targetimg_fea, (maxdisp, 0))
+    volume = [torch.cat([refimg_fea, targetimg_fea[:, :, :, maxdisp-i:maxdisp-i+W]], dim=1) for i in range(maxdisp)]
+    return torch.stack(volume, dim=2)
 
 
 
