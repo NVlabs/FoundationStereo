@@ -351,7 +351,7 @@ class Feature(nn.Module):
         divider = np.lcm(self.patch_size, 16)
         H_resize, W_resize = get_resize_keep_aspect_ratio(H,W, divider=divider, max_H=1344, max_W=1344)
         x_in_ = F.interpolate(x, size=(H_resize, W_resize), mode='bicubic', align_corners=False)
-        self.dino = self.dino.eval()
+        self.dino.eval()
         with torch.no_grad():
           output = self.dino(x_in_)
         vit_feat = output['out']
