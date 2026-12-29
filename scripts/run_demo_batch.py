@@ -38,6 +38,14 @@ def set_seed(random_seed):
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+def disparity_to_depth_mm(disp, focal_baseline_mm):
+    """Zero invalid depths before uint16 export, keeping float precision for point clouds."""
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        depth = focal_baseline_mm / disp
+    invalid = ~np.isfinite(depth) | (depth <= 0) | (depth > np.iinfo(np.uint16).max)
+    depth[invalid] = 0
+    return depth
+
 class CuSFMDataInference:
     def __init__(self, args):
         self.args = args
@@ -267,13 +275,9 @@ class CuSFMDataInference:
             disp_big = cv2.resize(
                 disp, (W_big, H_big), interpolation=cv2.INTER_NEAREST)
 
-            # Convert disparity to depth in (mm)
-            doffs = 0
-            depth = 1000 * scale * K[0, 0] * baseline / (disp + doffs)
-            depth_big = 1000 * scale * K[0, 0] * baseline / (disp_big + doffs)
-
-            depth[depth > 65535] = 0
-            depth_big[depth_big > 65535] = 0
+            focal_baseline_mm = 1000 * scale * K[0, 0] * baseline
+            depth = disparity_to_depth_mm(disp, focal_baseline_mm)
+            depth_big = disparity_to_depth_mm(disp_big, focal_baseline_mm)
 
             imageio.imwrite(
                 self.get_output_image_file(
@@ -289,12 +293,8 @@ class CuSFMDataInference:
                 disp2_big = cv2.resize(
                     disp2, (W_big, H_big), interpolation=cv2.INTER_NEAREST)
 
-                depth2 = 1000 * scale * K[0, 0] * baseline / (disp2 + doffs)
-                depth2_big = 1000 * scale * K[0, 0] * baseline / (
-                    disp2_big + doffs)
-
-                depth2[depth2 > 65535] = 0
-                depth2_big[depth2_big > 65535] = 0
+                depth2 = disparity_to_depth_mm(disp2, focal_baseline_mm)
+                depth2_big = disparity_to_depth_mm(disp2_big, focal_baseline_mm)
 
                 imageio.imwrite(
                     self.get_output_image_file(
